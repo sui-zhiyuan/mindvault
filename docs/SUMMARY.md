@@ -9,6 +9,7 @@
   - [鲲鹏 Rust 生态建设](rust-kunpeng/rust-kunpeng.md)
   - [Rust 上游社区活跃度（2026年7月）](rust-kunpeng/rust-july-2026-report.md)
   - [Rust 当前应用形式分析](rust-kunpeng/rust-application-patterns.md)
+  - [Rust 社区主流 SIMD / 向量加速库分析](rust-kunpeng/rust-simd-libraries.md)
   - [Rust 编译器代码统计报告](rust-kunpeng/rust-loc-report.md)
   - [vLLM 与 SGLang：Rust 角色与 ARM 亲和性](rust-kunpeng/vllm_sglang_research.md)
   - [CubeSandbox Rust 技术栈分析](rust-kunpeng/cubesandbox-rust-analysis.md)
