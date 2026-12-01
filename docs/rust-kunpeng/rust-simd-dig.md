@@ -2,7 +2,7 @@
 
 | 方案 | 跨平台支持 | 可用性（stable / 向量指令支持）| 安全性 (unsafe 代码) | 依赖仓库数量 | 分发/回退模式 | 社区活跃度（下游 crate，下载量=最近 90 天） | 其他 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 新仓库（portal-simd） | 🟢 一套代码覆盖 arm/x86 | 🟢NEON / 🟢SVE / 🟢SVE2<br>🟢SSE / 🟡AVX2 / 🟡AVX-512<br>备注：根据执行效率自动选择 NEON/SVE，AVX 指令支持待定 | 🟢 必须全 safe 实现 | 0（目前） | TODO | TODO | - |
+| 新仓库（portal-simd） | 🟢 一套代码覆盖 arm/x86 | 🟢NEON / 🟢SVE / 🟢SVE2<br>🟢SSE / 🟡AVX2 / 🟡AVX-512<br>备注：根据执行效率自动选择 NEON/SVE；是否支持 SVE2 待定 | 🟢 公共接口 safe（内部可用 unsafe） | 0（目前） | 编译期+运行时（Policy::Auto/Force；Scalar 回退） | TODO | - |
 | core::arch / std::arch | 🔴 需按平台分别编写 | 🟢NEON / 🟡SVE / 🟡SVE2<br>🟢SSE / 🟢AVX2 / 🟢AVX-512<br>备注：SVE/SVE2 需 nightly；AVX-512 自 Rust 1.89，FP16 自 1.94 | 🔴 必须 unsafe | 0 | 编译期（分派/回退自写） | 活跃；memchr（507M）、safe_arch（35M） | - |
 | std::simd | 🟢 一套代码覆盖 arm/x86 | 🔴 需要 nightly | 🟢 常用操作 safe | 0 | 编译期（编译器标量回退） | 活跃；glam（73M；可选） | - |
 | wide | 🟢 一套代码覆盖 arm/x86 | 🟢NEON / 🔴SVE / 🔴SVE2<br>🟢SSE / 🟡AVX2 / 🟡AVX-512<br>备注：AVX2/AVX-512 需显式启用编译目标特性；无 SVE 后端 | 🟢 常用操作 safe | 2 | 编译期（窄向量/标量回退） | 活跃；simba（19M；可选） | - |
@@ -46,6 +46,150 @@
 - 短于向量宽度、恰好整倍向量宽度、带尾部三类长度；设每轮处理的逻辑 lane 数为 `w`，至少覆盖 `1`、`w - 1`、`w`、`2 * w`、`w + 1`，wide 示例中 `w = 8`。
 - 全命中、全不命中，以及部分命中的混合输入。
 - 存在等于阈值的样本，并分别让它落在完整向量块和标量尾部；阈值为零时，零值仍不命中。
+
+## 新仓库（portal-simd）
+
+本节对应本地 portable-simd-lib 工程（`portable-simd/portable-simd-lib/README.md`）；Git 远端为 `git@gitcode.com:adpiero/portable-simd.git`（[GitCode 仓库](https://gitcode.com/adpiero/portable-simd)）。本表称其为 portal-simd，但实际 Cargo 包名（`portable-simd/portable-simd-lib/Cargo.toml:27-39`）是 `portable-simd`，Rust 导入路径为 `portable_simd`，当前根入口只重导出 `core` 与 `dispatch`（`portable-simd/portable-simd-lib/src/lib.rs:6-9`），不要套用其他库的包名或命名空间。
+
+工作区版本（`portable-simd/portable-simd-lib/Cargo.toml:11-18`）为 `0.1.0`、`publish = false`，尚未作为该工程的 crates.io 版本发布，当前通过源码工程/源码包与路径依赖使用。调用方与库目录相邻时，可按使用说明（`portable-simd/portable-simd-lib/README.md:13-26`）写 `portable-simd = { path = "../portable-simd-lib" }`；整个工作区及子 crate 的相对路径必须保留，不能只拷贝根入口文件。核心入口的依赖是包内路径依赖，不能把“无第三方 crate 依赖”理解为没有子 crate；数组适配层另有依赖，不属于本例入口。
+
+**许可证信息分散、未统一声明。** 根与核心包清单未声明统一的 `license` 字段；模块复用说明（`portable-simd/portable-simd-lib/codegen/references/NOTICE.md:1-11`）记录了参考代码及 Arrow 等模块的许可来源，不能把其中某份 Apache 许可证直接推广为整个新库的统一许可。集成及再分发应逐模块核对相应声明，不自行补写 MIT 等许可证结论。
+
+**代码风格：safe `Simd` trait + `Algorithm::run<S: Simd>(..., &S)` 泛型内核 + 整段算法入口分派。** 算法通过上下文的方法操作向量和掩码，`dispatch::run(Policy::Auto/Force, ...)` 选择当前可执行的后端；工程使用 stable Rust，不依赖 `std::simd`/`core::simd` 的不稳定接口。这里的“全 safe”指公共调用接口，**不是库内部禁止 `unsafe`**：私有后端仍可使用经过检查的 intrinsic、汇编和原始指针实现，见安全与工具链说明（`portable-simd/portable-simd-lib/README.md:9-11`）。
+
+### 代码样例
+
+需求与验收见上文统一示例。库的访存与分派接口返回 `Result`，因此入口改为返回 `portable_simd::core::Result<(usize, f32)>`，正常结果仍是相同的计数与总和；错误通过 `?` 交给调用方处理。首行属性放在调用方 crate 根，检查示例自身不使用 `unsafe`，不限制依赖内部的实现方式。
+
+```rust
+#![forbid(unsafe_code)] // 客户端仅调用安全接口，使用 stable Rust
+use portable_simd::{core::{Result, Simd}, dispatch::{run, Algorithm, Policy}};
+struct Threshold<'a> { xs: &'a [f32], t: f32 }
+impl Algorithm for Threshold<'_> {
+    type Output = Result<(usize, f32)>;
+    fn run<S: Simd>(self, simd: &S) -> Self::Output {
+        let width = simd.lanes(); // 当前上下文的非零逻辑宽度
+        let threshold = simd.splat(self.t);
+        let zero = simd.splat(0.0f32);
+        let one = simd.splat(1.0f32);
+        let (mut count, mut sums) = (0usize, zero);
+        let mut chunks = self.xs.chunks_exact(width);
+        for chunk in &mut chunks {
+            let v = simd.load::<f32>(chunk)?; // 长度错误向上传递
+            let mask = simd.lt::<f32>(&threshold, &v); // threshold < x，即严格大于
+            let hits = simd.select::<f32>(&mask, &one, &zero);
+            count += simd.reduce_sum::<f32>(&hits) as usize; // 每块计数立即转整数
+            let selected = simd.select::<f32>(&mask, &v, &zero);
+            sums = simd.add::<f32>(&sums, &selected); // 仅累加命中值
+        }
+        let mut sum = simd.reduce_sum::<f32>(&sums); // 水平求和
+        for &x in chunks.remainder() { // 标量尾部，不计入补位元素
+            if x > self.t { count += 1; sum += x; }
+        }
+        Ok((count, sum))
+    }
+}
+fn threshold_stats(xs: &[f32], t: f32) -> Result<(usize, f32)> {
+    run(Policy::Auto, Threshold { xs, t })? // 解开分派外层 Result，返回内核 Result
+}
+```
+
+真实比较接口只有 `eq`/`lt`/`le`，本例用 `lt(threshold, values)` 表达 `values > threshold`，没有假设存在 `gt`、`simd_gt` 或掩码 popcount。`load` 返回内核的 `Result`，而 `run` 返回 `Result<Algorithm::Output>`；这里的 `Output` 本身也是 `Result`，所以末尾的 `?` 解开外层分派结果后，直接返回内层结果，不丢弃任何一层错误。每块选出数值 `1.0/0.0` 后立即归约到 `usize`，不长期用浮点数累计命中数。
+
+### 谓词化变长向量版本
+
+若采用 SVE 风格的“谓词化变长向量”，尾部可以完全消失：每轮用谓词标出剩余的有效 lane，带谓词的加载只访问活动 lane，循环条件只需 `i < len`。**需要增加 `Predicated` 接口，当前工程并未实现**；
+
+```rust
+// 假设接口（当前工程未实现）：
+// while_lt(i, n)  ~ SVE svwhilelt：本轮活动 lane 谓词
+// load_pred(p, xs) ~ svld1：非活动 lane 不访存，因此不会越界
+// count_true(p, m) ~ svcntp：在谓词内统计命中
+// lane_count()     ~ svcntw：硬件 VL 对应的 lane 数
+trait Predicated: Simd {
+    type Pred;
+    fn while_lt(&self, start: usize, end: usize) -> Self::Pred;
+    fn load_pred<T: Element>(&self, p: &Self::Pred, xs: &[T]) -> Result<Self::Vector<T>>;
+    fn count_true(&self, p: &Self::Pred, m: &Self::Mask) -> usize;
+    fn lane_count(&self) -> usize;
+}
+
+fn threshold_stats_pred<S: Predicated>(simd: &S, xs: &[f32], t: f32) -> Result<(usize, f32)> {
+    let (t, zero, one) = (simd.splat(t), simd.splat(0.0f32), simd.splat(1.0f32));
+    let (mut count, mut sums) = (0usize, zero);
+    let mut i = 0usize;
+    while i < xs.len() { // 不再需要 chunks_exact 与 remainder
+        let p = simd.while_lt(i, xs.len()); // 尾部轮次谓词自动变窄
+        let v = simd.load_pred(&p, &xs[i..])?; // 只读活动 lane，不会越界
+        let m = simd.lt(&t, &v); // t < x，即严格大于
+        count += simd.count_true(&p, &m); // 谓词内计数
+        sums = simd.add(&sums, simd.select(&m, &v, &zero)); // 只累加命中 lane
+        i += simd.lane_count(); // 按硬件 VL 推进，而不是固定 lane 数
+    }
+    Ok((count, simd.reduce_sum(&sums)))
+}
+```
+
+与前面 `Algorithm` 版本相比，差别不在写法技巧，而在**语义层**：
+
+- 前面依赖 `chunks_exact(lanes)` + `remainder()` + 标量循环，是因为 `load` 是定长的、越界即错误；
+- 这里 `while_lt` 把“剩余多少”编码成谓词，`load_pred` 对非活动 lane 不产生访存，所以循环可以从头跑到尾、不需要单独的 tail 分支；
+- `count_true` 对应 SVE 的 `svcntp`，直接在谓词内计数，不需要先选 1/0 再归约。
+
+当前工程做不到，是因为后端把 `Vector` 存成 `[T; N]`、`Mask` 存成 `[bool; N]`，比较与 select 都是逐 lane 数组映射（见前文“掩码与 SVE 谓词的现状”），没有可伸缩类型，也没有把谓词作为一等值暴露到公共接口。SVE 后端虽有 `whilelo` 谓词汇编，但那是专用内核的实现细节，不是这套通用 API 的能力。
+
+要在 Rust 里真正落地，至少需要语言层的可伸缩向量类型（如 RFC #3838 讨论的 `rustc_scalable_vector`）或等价的谓词类型；在只有固定宽度硬件的目标上，只能用 AVX-512 masked load 之类的掩码指令做近似，宽度仍固定，但“非活动 lane 不访存”的语义可以对齐。无论哪种实现，`load_pred` 都必须保证非活动 lane 不访存，否则这个版本相对标量尾部就没有安全性优势。
+
+**验证状态：假设接口，未实现、未编译验证。** 它描述的是接口形状与语义要求，不是本工程已有 API。
+
+### 其他说明
+
+#### 后端、策略与逻辑宽度
+
+当前策略实现（`portable-simd/portable-simd-lib/crates/simd-dispatch/src/entry.rs:9-25`）中，`Auto` 依次尝试已构建且 CPU/OS 支持的 AVX2、SVE，最后用 Scalar；这是能力检查与固定尝试顺序，**不是实测耗时后选择最快版本**。`Force(Target::Scalar/Avx2/Sve)` 要求指定后端可用，不支持时在进入 `Algorithm::run` 前返回 `UnsupportedTarget`；它不是绕过检测强行执行 ISA 的开关。当前没有独立的 `Target::Neon`、`Target::Sve2` 或 AVX-512 候选，不能由项目目标反推已经公开这些后端。
+
+| 当前候选 | 逻辑 lane 数 | 源码中的选择方式 |
+| --- | --- | --- |
+| Scalar | 1 | 可移植标量上下文 |
+| Avx2 | 4，所有元素类型共享 | 检测 AVX2 后进入相应上下文；再单独检测 FMA，有则选择 FMA 变体，不能把 FMA 当作整个 AVX2 候选的必需条件 |
+| Sve | 2、4、8、16 或 32 | 查询当前线程 SVE 的 64 位物理元素容量，选不超过容量的最大受支持逻辑宽度；不是任意长度的原生 sizeless 向量值 |
+
+以上见后端运行入口（`portable-simd/portable-simd-lib/crates/simd-core/src/runtime.rs:15-55`）。当前以固定 Rust 存储类型对各逻辑宽度实例化算法，同一上下文的 `f32`/`f64` 等类型共享元素个数，逻辑 lane 数不等于任一类型可装满一个硬件寄存器的最大数量；算法必须遵循 `simd.lanes()`，不能照搬其他库固定八个元素的分组。源码实现会分块或选择受支持宽度，不能仅按向量名字推断一条硬件指令。
+
+#### 掩码与 SVE 谓词的现状
+
+当前通用后端（`portable-simd/portable-simd-lib/crates/simd-core/src/backend/mod.rs:45-81`）将向量存为私有 `[T; N]`、掩码存为私有 `[bool; N]`；比较与选择（`portable-simd/portable-simd-lib/crates/simd-core/src/backend/mod.rs:162-175`）按 lane 映射，`reduce_sum`（`portable-simd/portable-simd-lib/crates/simd-core/src/backend/mod.rs:193-196`）按数组 lane 顺序折叠。这是当前实现细节，不是允许用户依赖掩码布局的公共契约；公共 trait 也没有位图导出、掩码计数或通用 compress 接口，本例因此使用选择 1/0 再归约。
+
+SVE 并非只有目标标签：私有后端已有使用 `whilelo` 谓词的 gather 与融合乘加汇编（`portable-simd/portable-simd-lib/crates/simd-core/src/backend/aarch64/sve.rs:8-54`），通用映射也进入启用 SVE 的函数（`portable-simd/portable-simd-lib/crates/simd-core/src/backend/aarch64/sve.rs:107-128`）。但这**不能证明本节阈值统计已生成 `svcntp`、全程原生谓词计数或无中间转换的谓词化累加**；这类优势必须对本算法的最终指令和性能另行验收，不能从其他数组/专用内核的 SVE 记录直接推广。
+
+#### 状态与成熟度
+
+| 范围 | 工程材料记录的状态 | 仍需区分的边界 |
+| --- | --- | --- |
+| 24 项通用向量函数与分派 | 已实现；功能验证记录通过，覆盖六种数值类型、整块/尾部及若干错误路径 | 不等于本节新编写的算法组合已经编译和测试 |
+| 通用后端功能 | 记录了 stable 1.99.1 下的 x86_64 Scalar/AVX2/Auto，以及 AArch64 QEMU 的多种 SVE 宽度和无 SVE 配置 | 该版本号是已有测试环境记录，不是本节宣告的 MSRV；模拟执行不代替真实硬件性能 |
+| 代表指令 | 线性变换记录了 x86 FMA、SVE `fmla`，gather 记录了 SVE 索引加载 | 其他通用函数的代码生成和代表算法实机性能仍待验收，不能据此宣布所有操作与原生实现等价高效 |
+| 数组接口与源码包 | 10 项数组接口有功能对照与分类型汇编进度，源码归档及本机/包外示例验证已有记录 | 数组适配层与本例通用入口不同；部分完整入口仍有汇编差异，其他目标验证和正式发布未全部完成 |
+
+状态依据：通用向量函数进度（`portable-simd/portable-simd-lib/PROGRESS.zh.md:72-84`）、其他任务与源码包记录（`portable-simd/portable-simd-lib/PROGRESS.zh.md:54-65`）及数组接口进度（`portable-simd/portable-simd-lib/PROGRESS.zh.md:3-18`）。设计稿包含早期拟提供的接口描述，当前可调用方法以实际 trait 与根入口导出为准，不将设计清单全部写成已有 API；见设计稿的接口阶段说明（`portable-simd/DESIGN.zh.md:68-72`）。
+
+#### 与 std::simd 的差异
+
+| 比较点 | 本地 portal-simd 工程 | std::simd |
+| --- | --- | --- |
+| 工具链 | stable Rust，不依赖不稳定向量类型；当前实现仍使用 `std`，不据此承诺 `no_std` | 需 nightly 的 `portable_simd` gate |
+| 内核模型 | 用户实现 `Algorithm`，通过 `&S` 的 trait 方法操作关联向量/掩码 | 用户直接使用 `Simd<T, N>`、向量运算符及掩码 trait |
+| 宽度 | 入口按候选后端和 SVE 容量选择一个逻辑上下文，当前内部仍是固定 Rust 存储宽度 | `N` 由使用者在类型层固定，`f32x8` 是 `Simd<f32, 8>` |
+| 运行时分派 | 有 `Policy::Auto/Force` 的整段算法分派与 Scalar 回退 | 本身无运行时 CPU 多版本分派，按编译目标生成指令或标量化 |
+
+#### 安全与数值边界
+
+- **safe 接口与内部实现分开**：调用示例无 `unsafe`，工程现有泛型示例（`portable-simd/portable-simd-lib/examples/api_signatures.rs:1-38`）也在 `forbid(unsafe_code)` 下使用公共接口；私有汇编与 intrinsic 的 CPU/OS 前提由库检测，不代表源代码没有不安全实现。
+- **按实际签名处理错误**：`load`/`store` 容量不足返回 `BufferTooSmall`；`load_n`/`store_n` 的 `n` 超过逻辑宽度返回 `InvalidCount`，不足 `n` 的切片返回容量错误。本例不把尾部补零后继续计数，避免有限负阈值下将补位元素误当真实样本；调用方仍需处理返回的 `Result`。
+- **保留输入与上下文契约**：`lanes()` 保证非零，按其宽度处理整块；向量及掩码留在所选后端上下文中使用，入口只传切片、标量与算法任务，不自行构造私有后端或假定 SIMD 对齐/掩码布局。
+- **计数与求和分开验收**：当前逻辑宽度最多 32，每块 0/1 归约能被 `f32` 精确表示，随后用 `usize` 累计；强度求和会因分组宽度改变而区别于原始标量顺序，仍遵守统一示例的有限值、不溢出与容差约定。
+
+**验证状态：未编译验证**，未运行本节新代码的测试、反汇编或性能基准；工程已有进度记录不作为该示例已验证的替代。接口依据（核对日期：2026-12-01）：`Simd` 完整签名（`portable-simd/portable-simd-lib/crates/simd-core/src/shape.rs:76-165`）、`Algorithm::run`（`portable-simd/portable-simd-lib/crates/simd-core/src/runtime.rs:6-13`）、`run` 与策略处理（`portable-simd/portable-simd-lib/crates/simd-dispatch/src/entry.rs:7-25`）、`Policy`/`Target`（`portable-simd/portable-simd-lib/crates/simd-dispatch/src/policy.rs:3-23`）、`Error`/`Result`（`portable-simd/portable-simd-lib/crates/simd-core/src/error.rs:5-49`）。
 
 ## core::arch std::arch
 
@@ -761,3 +905,80 @@ fn threshold_stats(xs: &[f32], t: f32) -> (usize, f32) {
 ## faster
 
 仓库已废弃，不再维护。
+
+## 附：SVE/SVE2 与 AVX/AVX-512 对比，以及 Rust SIMD 为何长期未稳定
+
+> 核对日期：2026-12-01。这里的“长期未稳定”主要指 `std::simd` 的可移植公共 API，以及原生可伸缩向量类型/SVE intrinsic 接口；不是说 Rust 中所有 SIMD 功能都还不能在 stable 使用。
+
+### ISA 对比：固定宽度与可伸缩向量
+
+比较范围为 x86_64 的 SSE/AVX/AVX-512 与 AArch64 的 SVE/SVE2。架构向量位宽不等于一个时钟周期的实际执行宽度，也不能直接换算为应用加速比。
+
+| 维度 | x86 固定宽度路线 | SVE / SVE2 可伸缩路线 |
+| --- | --- | --- |
+| 向量长度 | SSE 为 128 位，AVX/AVX2 扩展至 256 位，AVX-512 提供 512 位；AVX-512VL 还允许许多扩展操作使用 128/256 位，不能理解为 AVX-512 只有一种指令宽度 | SVE/SVE2 的架构向量长度为 128–2048 位，按 128 位递增；SVE2 扩展操作种类，不是把最大宽度再翻倍 |
+| 长度由谁决定 | 单条指令的宽度由编码确定；程序可在不同宽度的实现间自行选择，但不会只因 CPU 更新就自动把固定宽度指令加宽 | 硬件决定支持的长度，当前有效 VL 还可受 OS/线程配置约束；VLA 代码在运行时查询长度并据此推进，不把 VL 等同输入数组长度 |
+| 掩码 / 谓词 | AVX-512 提供 k 掩码寄存器，逻辑上每个数据 lane 使用一位，例如 512 位 `f32` 向量用 16 个有效位；SSE/AVX2 的向量掩码或 blend 不是同一种 k 寄存器模型 | `p0`–`p15` 为可伸缩谓词寄存器；谓词位数等于 Z 寄存器的字节数，按 `.b/.h/.s/.d` 对应 8/16/32/64 位元素解释，不是任意元素宽度都直接取低 N 位作为紧凑位图 |
+| 寄存器 | 在 x86_64 的 AVX-512 环境下有 32 个 512 位 ZMM 和 8 个 k 寄存器；XMM/YMM 与相应 ZMM 的低位重叠。不能将“32 个 ZMM”套到只有 AVX2 的环境 | 有 32 个可伸缩 Z 寄存器、16 个 P 寄存器，另有 FFR；Z 的低 128 位与相应 NEON V 寄存器重叠，寄存器编号数量固定，但可伸缩状态大小随 VL 变化 |
+| 编码与指令长度 | AVX 常用 VEX，AVX-512 使用 EVEX 扩展编码以表达更多寄存器、宽度与掩码等；x86 指令整体仍是变长编码，不能把前缀长度当作整条指令长度 | 使用 A64 固定 32 位指令编码；指令长度固定与向量长度运行时确定并不矛盾，数据宽度/VL 不是通过把指令本身变长来表达 |
+| 访存 | 有 masked load/store 以及相应 gather/scatter；具体数据类型、索引和掩码能力取决于指令及子扩展，对齐与异常抑制也应查具体指令 | 可用谓词控制连续 `ld1`/`st1` 和 gather/scatter；规则跨步可以通过构造索引表达，不应把所有跨步访问都说成同一条连续加载指令 |
+| 尾部与条件执行 | AVX-512 的 k 掩码也可处理尾部或条件更新，不必一律退到标量；较早 ISA 常需专门的尾部、掩码访存或标量路径 | 用有效元素谓词与数据条件谓词控制访存/运算，配合运行时 lane 数组织同一循环的尾部；仍须保证活动 lane 对应合法数据 |
+| 类型与 ABI | 固定大小更容易融入已有 `Sized` 布局模型，但不代表跨 `target_feature` 的向量传参天然 ABI 兼容，也不等于 Rust 向量类型自动具有稳定 C ABI | 需要语言/编译器表达可伸缩值、谓词及其调用规则。C/C++ 已有 ACLE sizeless 扩展，AAPCS64 也定义了可伸缩类型与寄存器传参；Rust 的原生类型支持仍处于实验路线 |
+| 跨代与二进制可移植性 | 旧 ISA 代码通常可继续运行于支持它的新 CPU；高 ISA 实现要在较老 CPU 上运行，需检测、分派或较低基线版本，不能简单归结为“固定宽度不向后兼容” | 正确的向量长度无关（VLA）代码可在支持同一所需 ISA 的不同 VL 实现上复用；SVE2 代码仍不能假定只有 SVE 的 CPU 支持其新增指令，长度无关不等于 ISA 无条件兼容 |
+| 性能与生态 | 固定宽度便于常量展开、寄存器调度和现有工具链优化，但更宽未必更快；子扩展、功耗/频率、访存与数据布局都可能影响收益 | 有机会一次编译适配多宽度，减少按宽度重写循环；但必须使用 VLA 友好的分组与谓词化写法，不保证同一代码在所有 VL、缓存和微架构上都达到最优 |
+
+二者都能表达逐 lane 条件计算与受掩码控制的访存，不能仅按“512 位对 2048 位”判断吞吐或谁更快。Rust 原生 SVE 还需要稳定可伸缩值的尺寸模型、泛型与目标特性交互以及按值调用规则，不只是为更多指令补函数名。这个额外的语言/ABI 工作解释了它与定长 intrinsic 支持的差异，但不构成“固定 lane 的 `std::simd` 必须等完整 SVE 方案完成后才能稳定”的结论。
+
+架构依据：[Arm 向量化迁移指南](https://learn.arm.com/learning-paths/cross-platform/vectorization-comparison/1-vectorization/)、[Intel AVX-512 说明](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-avx-512-instructions.html)、[AVX-512VL 与掩码粒度说明](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-xeon-processor-d-2100-product-family-technical-overview.html)、[AAPCS64](https://github.com/ARM-software/abi-aa/blob/main/aapcs64/aapcs64.rst)、[Linux SVE ABI](https://www.kernel.org/doc/html/latest/arch/arm64/sve.html)、[A64 谓词寄存器存储指令及 32 位编码](https://developer.arm.com/documentation/ddi0602/2025-09/SVE-Instructions/STR--predicate---Store-predicate-register-?lang=en)；均核对于 2026-12-01。
+
+### Rust SIMD 长期未稳定：需要拆开的五类问题
+
+#### 1. portable_simd 的公共设计与稳定范围仍未完全定稿
+
+[当前模块文档](https://doc.rust-lang.org/nightly/std/simd/index.html)仍将其标为 `portable_simd` nightly 实验 API。[跟踪事项 #86656](https://github.com/rust-lang/rust/issues/86656)明确列出整体设计、Mask 理想语义、向量大小限制及与其他数值包装类型如何互操作等问题；`Simd<T, N>`、Mask、允许的 lane 数及 trait 实现一旦进入稳定 API，后续调整就不能像实验期那样自由。这不表示当前没有可用实现，而是公共稳定承诺尚未发布。
+
+RFC 编号也要区分：[早期 #2366](https://github.com/rust-lang/rfcs/pull/2366)是 Portable packed SIMD vector types 提案，作者在 2019 年关闭且未合并；当前 #86656 的标题引用 RFC #2948 的思路，正文提到 RFC #2977 的项目章程，不能把 #2366 当成现版已经采纳的完整规范。const 泛型与公开类型/约束如何组合确有历史设计成本，但 [Rust 1.51 已稳定 const generics MVP](https://blog.rust-lang.org/2021/03/25/Rust-1.51.0/)，不能把今天仍 nightly 简化为“Rust 还没有 const 泛型”。来源核对日期：2026-12-01。
+
+#### 2. 原生 SVE 类型还需要比现有 Sized / unsized 更细的语言模型
+
+Rust 已有切片、trait object 等动态大小类型；问题不是“完全没有 unsized”，而是如何支持编译时未知大小、由执行环境确定尺寸的向量值，并使其布局、按值传递、泛型和 `target_feature` 前提协调。这里的“可伸缩类型”是概念，不能把 `Scalable` 写成已经稳定、可直接导入的 Rust 类型或 trait。
+
+[RFC #3838](https://github.com/rust-lang/rfcs/pull/3838)当前讨论的是编译器内部的 `rustc_scalable_vector` 基础设施，并不直接稳定全部 SVE 类型和 intrinsic；其早期 `repr(scalable)` 名称已经调整。它关联 [Sized 层次提案 #3729](https://github.com/rust-lang/rfcs/pull/3729)及 `const Sized` 等后续方向；[2026 项目目标](https://goals.rust-lang.org/2026/scalable-vectors.html)明确将非 const 的层次重整与后续 `const Sized` 工作分开，后者仍有 const trait 等依赖。实验基础设施已经进入编译器，不等于整套原生可伸缩类型/泛型规则已稳定，也不能据目标年份预测稳定年份。#3838 在核对时仍显示 Open、未合并；#3729 的正式接受流程状态与目标网页中的阶段性措辞存在差异，**接受流程状态待核实**，不据此宣布语言特性已经稳定。来源核对日期：2026-12-01。
+
+#### 3. 安全语义、ABI 边界与代码生成质量必须分开审视
+
+SIMD API 不只要“能编译”：还要讲清整数溢出、浮点特殊值、Mask、对齐/越界、目标特性隔离与调用约定边界。[`Simd` 官方文档的 Layout 与 ABI 说明](https://doc.rust-lang.org/nightly/std/simd/struct.Simd.html)就指出它与数组的对齐不同，当前传参/返回通常经内存、依靠内联等优化消除成本；SVE 提案还讨论了没有相应 ISA 上下文时如何传递可伸缩值、处理函数指针和 trait 的问题。
+
+这些约束使公共 API 的选择和验证比单纯封装某条指令更复杂，但稳定化也**不等于冻结每条汇编指令、承诺稳定 C ABI 或等待所有 CPU 达到最优性能**。后端正确性问题、尚未理想的代码生成和正式列为稳定化阻塞的事项不是同一集合；某个具体 ABI 优化或性能缺陷在核对日是否仍是硬阻塞，**需按对应跟踪事项核实**，不能把历史讨论全部当作当前未解决清单。来源：[Simd 文档](https://doc.rust-lang.org/nightly/std/simd/struct.Simd.html)、[#86656](https://github.com/rust-lang/rust/issues/86656)、[#3838 的 ABI/target_feature 讨论](https://github.com/rust-lang/rfcs/pull/3838)，核对日期：2026-12-01。
+
+#### 4. stdarch 按平台和具体 API 逐项稳定，与 portable_simd 是不同进程
+
+| 代表 API / 范围 | 可核实状态 | 官方依据 |
+| --- | --- | --- |
+| SSE / AVX2 的既有基础 intrinsic | 早已可用于 stable；例如 AVX2 整数加法标注自 Rust 1.27 稳定 | [`_mm256_add_epi32`](https://doc.rust-lang.org/stable/core/arch/x86_64/fn._mm256_add_epi32.html) |
+| AArch64 NEON | Rust 1.59 版文档已提供稳定入口；不要与 ARM32 NEON 混为一谈 | [1.59 的 `vaddvq_f32`](https://doc.rust-lang.org/1.59.0/core/arch/aarch64/fn.vaddvq_f32.html) |
+| AVX-512 基础浮点操作 | 代表接口自 Rust 1.89 稳定 | [`_mm512_add_ps`](https://doc.rust-lang.org/stable/core/arch/x86_64/fn._mm512_add_ps.html) |
+| AVX-512 FP16 | 代表接口自 Rust 1.94 稳定，不是所有同名硬件扩展或语言半精度功能一并稳定 | [`_mm512_add_ph`](https://doc.rust-lang.org/stable/core/arch/x86_64/fn._mm512_add_ph.html) |
+| SVE / SVE2 的原生 intrinsic | 仍标 `stdarch_aarch64_sve` nightly 实验接口 | [`svadd_f32_x`](https://doc.rust-lang.org/nightly/core/arch/aarch64/fn.svadd_f32_x.html)、[`svaddlb_s16`](https://doc.rust-lang.org/nightly/core/arch/aarch64/fn.svaddlb_s16.html) |
+
+表中状态均核对于 2026-12-01，只说明所列代表接口，不把单个 `since` 标记扩大成整个 ISA 全部子扩展的承诺。稳定 Rust 上使用已有 intrinsic、允许的内联汇编或编译器自动向量化，与“原生 SVE 类型/标准库 binding 已稳定”是不同命题；不能因后者仍 gated，就说 stable Rust 无法写任何 SVE 程序。
+
+#### 5. stable 默认构建的需求推动生态抽象，但生态不只是临时替代
+
+要求默认配置可在 stable 编译的库，不能无条件依赖 nightly-only 的 `std::simd`；这给 wide、pulp、fearless_simd 等稳定通道抽象留下了实际需求。不过“库作者不能依赖 nightly”需要这个限定：愿意锁定 nightly 的应用或可选 feature 仍可使用实验 API，不能写成没有生产用户敢用。
+
+第三方库还解决了不同问题：wide 提供定宽安全向量，pulp/fearless_simd 等还提供特性证明、运行时分派或原生宽度抽象。Linebender 在 [Fearless SIMD v1.0 发布说明的 Relation to std::simd](https://linebender.org/blog/fearless-simd-1-0/)明确表示，即使标准库接口稳定，这些生态能力也不会自动失去价值；它们不全是等待标准库稳定后就应删除的过渡补丁。来源：[wide 1.7.1 说明](https://docs.rs/wide/1.7.1/wide/)、[pulp 0.22.3 说明](https://docs.rs/pulp/0.22.3/pulp/)、[Fearless SIMD 发布说明](https://linebender.org/blog/fearless-simd-1-0/)，核对日期：2026-12-01。
+
+### 来源清单与时间口径
+
+以下在线资料均于 **2026-12-01** 核对；发布日期/版本号与本次核对日期不是一回事，跟踪事项及路线图后续可能变化。
+
+- **架构总览与 VLA 模型**：[Arm 向量化迁移指南](https://learn.arm.com/learning-paths/cross-platform/vectorization-comparison/1-vectorization/)；[Arm ACLE 的 SVE/sizeless 类型规范源码](https://github.com/ARM-software/acle/blob/main/main/acle.md)。
+- **AVX-512 寄存器与编码**：[Intel AVX-512 Instructions](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-avx-512-instructions.html)，页面修订日期 2017-06-20；[Xeon D-2100 技术说明中的 AVX512BW/VL](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-xeon-processor-d-2100-product-family-technical-overview.html)，页面修订日期 2018-05-08。这些用于架构机制说明，不作为当前全部 CPU 型号支持矩阵。
+- **SVE 谓词与 ABI**：[AAPCS64](https://github.com/ARM-software/abi-aa/blob/main/aapcs64/aapcs64.rst)，核对版本为 2026Q3、发布日期 2026-11-03；[Linux AArch64 SVE 支持](https://www.kernel.org/doc/html/latest/arch/arm64/sve.html)说明按线程跟踪的寄存器/VL；[Arm A64 `STR (predicate)`](https://developer.arm.com/documentation/ddi0602/2025-09/SVE-Instructions/STR--predicate---Store-predicate-register-?lang=en)给出 32 位编码及谓词大小定义。
+- **portable_simd 当前 API 与跟踪**：[模块状态](https://doc.rust-lang.org/nightly/std/simd/index.html)、[`Simd` 的布局与 ABI](https://doc.rust-lang.org/nightly/std/simd/struct.Simd.html)、[跟踪事项 #86656](https://github.com/rust-lang/rust/issues/86656)、[历史提案 #2366](https://github.com/rust-lang/rfcs/pull/2366)。
+- **可伸缩类型与语言方向**：[#3838 `rustc_scalable_vector`](https://github.com/rust-lang/rfcs/pull/3838)、[#3729 Sized hierarchy](https://github.com/rust-lang/rfcs/pull/3729)、[2026 Sized Hierarchy and Scalable Vectors 目标](https://goals.rust-lang.org/2026/scalable-vectors.html)。提案、实验实现、阶段性接受与正式 stable 发布应分别判断。
+- **已稳定的语言/指令接口**：[Rust 1.51 const generics MVP 发布说明](https://blog.rust-lang.org/2021/03/25/Rust-1.51.0/)，发布于 2021-03-25；NEON、AVX2、AVX-512、FP16 与 SVE gate 的具体 API 链接见上表。
+- **生态定位**：[wide 1.7.1](https://docs.rs/wide/1.7.1/wide/)、[pulp 0.22.3](https://docs.rs/pulp/0.22.3/pulp/)、[Fearless SIMD v1.0 发布说明](https://linebender.org/blog/fearless-simd-1-0/)，后者发布于 2026-09-22，说明其与 `std::simd` 的功能边界。
+
+目前没有由这些资料支持的“某年一定稳定”的结论；使用正式 Rust 发布说明、API 的稳定标记与对应的稳定化跟踪事项判断状态，而不是把项目目标年份当成交付承诺。
