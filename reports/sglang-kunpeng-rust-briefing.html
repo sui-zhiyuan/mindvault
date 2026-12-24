@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>参与 SGLang Rust 重构：鲲鹏的商业价值</title>
+<style>
+:root{
+ --bg:#fff;--fg:#1a1a1a;--muted:#5f6b7a;--title:#a7121c;--line:#d6dce5;
+ --head:#dce8f8;--card:#f5f7fb;--note:#fff4c9;--green:#d9efd1;--orange:#fbdcc0;--blue:#d4e7fa;
+ --sans:'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
+}
+*{box-sizing:border-box;}
+html,body{margin:0;height:100%;background:#0c1118;font-family:var(--sans);overflow:hidden;color:var(--fg);}
+#stage{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;}
+.canvas{width:1280px;height:720px;position:relative;transform-origin:center center;flex:0 0 auto;}
+.slide{position:absolute;inset:0;background:var(--bg);color:var(--fg);opacity:0;pointer-events:none;transition:opacity .25s ease;overflow:hidden;outline:none;}
+.slide.active{opacity:1;pointer-events:auto;}
+.s-title{position:absolute;left:27px;top:18px;width:1226px;margin:0;font-size:26px;font-weight:700;line-height:1.28;color:var(--title);}
+.col{position:absolute;top:78px;height:562px;}
+.left{left:27px;width:598px;}
+.right{left:655px;width:598px;}
+.section-title{font-size:18px;font-weight:700;line-height:1.35;color:var(--title);margin:0 0 9px;}
+.case-card{border:1px solid var(--line);background:var(--card);padding:15px 16px;display:flex;flex-direction:column;gap:9px;}
+.case-card .section-title{margin-bottom:1px;}
+.case-line{font-size:16.5px;line-height:1.6;}
+.case-line b{color:var(--title);}
+.flow-example{font-size:13px;color:var(--muted);margin:0 0 8px;}
+.flow{display:flex;flex-direction:column;gap:4px;margin-bottom:10px;}
+.flow-node{display:grid;grid-template-columns:158px 1fr;gap:10px;align-items:center;border:1px solid var(--line);background:#fff;padding:10px 11px;min-height:54px;}
+.flow-node .name{font-size:15px;font-weight:700;color:var(--title);line-height:1.3;}
+.flow-node .desc{font-size:15px;line-height:1.4;}
+.flow-arrow{text-align:center;color:var(--title);font-size:14px;line-height:1;font-weight:700;}
+.official{border:1px solid var(--line);background:var(--card);padding:12px 15px;margin-bottom:10px;}
+.official .section-title{margin-bottom:5px;}
+.official-line{font-size:15.5px;line-height:1.55;margin:0 0 5px;}
+.official-line:last-child{margin-bottom:0;}
+.bullets{margin:0;padding:0;list-style:none;}
+.bullets li{font-size:14.5px;line-height:1.5;margin:0 0 5px;}
+.bullets b{color:var(--title);}
+.stack{display:flex;flex-direction:column;gap:11px;}
+.stack .case-card{flex:1;}
+.p2-left{display:flex;flex-direction:column;gap:10px;}
+.evidence-table,.verification-table,.public-table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:16px;line-height:1.5;}
+.evidence-table th,.verification-table th,.public-table th{background:var(--head);border:1px solid var(--line);padding:11px 9px;text-align:left;font-weight:700;color:#1f2937;}
+.evidence-table td,.verification-table td,.public-table td{border:1px solid var(--line);padding:11px 9px;vertical-align:top;}
+.evidence-table td:first-child,.verification-table td:first-child{font-weight:700;color:var(--title);}
+.cost-formula{border:1px solid #b6d0ec;background:var(--blue);padding:16px 14px;font-size:18px;line-height:1.45;font-weight:700;color:#123d6d;}
+.public-title{margin:3px 0 7px;font-size:20px;line-height:1.35;color:var(--title);}
+.public-meta{font-size:15.5px;line-height:1.55;margin:0 0 8px;}
+.public-table th:not(:first-child),.public-table td:not(:first-child){text-align:right;font-variant-numeric:tabular-nums;}
+.reading{background:var(--note);border-left:4px solid var(--title);padding:16px 14px;font-size:17px;line-height:1.55;margin-top:9px;}
+.reading b{color:var(--title);}
+.p3-left{display:flex;flex-direction:column;gap:0;}
+.scene{font-size:17px;line-height:1.58;margin:0 0 12px;}
+.scene b{color:var(--title);}
+.p3-right{display:flex;flex-direction:column;gap:12px;}
+.delivery-card,.decision-card{border:1px solid var(--line);background:var(--card);padding:14px 13px;}
+.decision-list,.delivery-list{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px;}
+.decision-list li,.delivery-list li{font-size:16px;line-height:1.55;border-left:4px solid var(--title);background:#fff;padding:14px 12px;}
+.decision-list b,.delivery-list b{color:var(--title);}
+.decision-card{border:1px solid var(--line);background:var(--card);padding:14px 13px;}
+.decision-card .section-title{margin-bottom:7px;}
+.foot{position:absolute;left:27px;top:652px;width:1226px;height:44px;display:flex;align-items:center;gap:12px;}
+.source{font-size:11.5px;color:#7b8490;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0;}
+.pager{display:flex;align-items:center;gap:6px;margin-left:auto;flex:0 0 auto;}
+.pager button{border:1px solid #b9c3cf;background:#fff;color:#1a1a1a;padding:5px 9px;cursor:pointer;font:13px/1.2 var(--sans);}
+.pager button:hover{background:#edf3f9;}
+.tabs{position:absolute;right:27px;top:14px;display:flex;font-size:12px;z-index:3;}
+.tabs button{padding:3px 9px;border:1px solid var(--line);color:var(--muted);background:#fff;font:inherit;cursor:pointer;}
+.tabs button.on{background:var(--title);color:#fff;border-color:var(--title);font-weight:700;}
+</style>
+</head>
+<body>
+<div id="stage"><div class="canvas" id="canvas">
+  <div class="tabs" id="tabs" aria-label="页面导航">
+    <button type="button" data-go="0">1 工作切口</button>
+    <button type="button" data-go="1">2 商业证据</button>
+    <button type="button" data-go="2">3 试点决策</button>
+  </div>
+
+  <section class="slide active" id="s1">
+    <h2 class="s-title">路由器已进入昇腾测试，鲲鹏的切入点是客户拓扑与前端 CPU 行为</h2>
+    <div class="col left">
+      <div class="flow-example">示例：带独立路由器的鲲鹏＋昇腾多实例部署</div>
+      <div class="flow">
+        <div class="flow-node"><div class="name">1. 客户请求</div><div class="desc">聊天、流式输出或工具调用</div></div>
+        <div class="flow-arrow">↓</div>
+        <div class="flow-node"><div class="name">2. Rust 路由器</div><div class="desc">决定哪个实例接单</div></div>
+        <div class="flow-arrow">↓</div>
+        <div class="flow-node"><div class="name">3. 实例的 HTTP 前端</div><div class="desc">校验、分词、提交请求，接回结果并流式返回</div></div>
+        <div class="flow-arrow">↓</div>
+        <div class="flow-node"><div class="name">4. 调度与昇腾执行</div><div class="desc">排批、执行模型；不在本轮重构范围</div></div>
+      </div>
+      <div class="official">
+        <div class="section-title">官方已覆盖什么</div>
+        <div class="official-line"><b>可安装：</b> sgl-router 0.1.0 发布 x86-64 和 AArch64 安装包；Rust HTTP 前端仍是默认关闭的实验功能。</div>
+        <div class="official-line"><b>已接入昇腾：</b> Rust 路由器进入多节点推理测试与 NPU 镜像构建，不需要鲲鹏再做一套分发包。</div>
+      </div>
+    </div>
+    <div class="col right">
+      <div class="stack">
+        <div class="case-card">
+          <div class="section-title">路由器｜从“能安装”到“客户原有拓扑能升级”</div>
+          <div class="case-line"><b>具体变化：</b> 旧部署手工指定预填充和解码实例；新路由器从实例读取角色。上游为 104 项不再直接接受的旧参数提供迁移提示。</div>
+          <div class="case-line"><b>鲲鹏增量：</b> 选一个现有部署模板，比对旧参数、实例注册就绪和异常恢复；把可复现缺陷与拓扑用例提到上游，而不是维护客户专版。</div>
+        </div>
+        <div class="case-card">
+          <div class="section-title">HTTP 前端｜从“可打开”到“语义一致、核心分配合理”</div>
+          <div class="case-line"><b>兼容性案例：</b> 上游统一两种前端的请求长度规则。鲲鹏需继续核对长输入、连续流式分片和工具调用事件，不能把接口不一致带到客户。</div>
+          <div class="case-line"><b>CPU 案例：</b> 上游曾发现同机多个 Rust 监听器挤在同一组核，已合入拆分核心的修复。鲲鹏复查本机核心配额、跨 NUMA 并发和分词排队，不把别的平台结果外推为本机收益。</div>
+        </div>
+      </div>
+    </div>
+    <div class="foot"><div class="source">上游依据：SGLang #50045、#50076、#50584、#50643、#53454、#47599</div><span class="single-page">1 / 3</span><div class="pager"><button type="button" data-go="-1" aria-label="上一页">←</button><button type="button" data-go="+1" aria-label="下一页">→</button></div></div>
+  </section>
+
+  <section class="slide" id="s2">
+    <h2 class="s-title">兼容性决定能否进入选型，延迟下降不能直接算作降本</h2>
+    <div class="col left">
+      <div class="section-title">给客户的三份证据</div>
+      <table class="evidence-table">
+        <thead><tr><th style="width:25%">商业价值</th><th style="width:43%">对照与证据</th><th>何时可计入</th></tr></thead>
+        <tbody>
+          <tr><td>进入选型</td><td>用官方发布物，从干净环境部署客户必需功能；记录首部署时间与自带补丁</td><td>按客户 PoC 清单验证，不以“能装包”冒充“已进选型”</td></tr>
+          <tr><td>降低升版成本</td><td>用相同测试清单对比旧网关迁移前后；记录人工人天、私有补丁数、相邻两个版本的回归</td><td>只计可复跑、可跨项目复用的交付改进</td></tr>
+          <tr><td>降低推理成本</td><td>同模型、同昇腾配置、同延迟与错误率约束下，比较达标吞吐、CPU 核配置和整机成本</td><td>能降配、减节点或增加达标流量，才计降本</td></tr>
+        </tbody>
+      </table>
+      <div class="cost-formula">单位成本＝整机小时成本 ÷ 每小时达标输出 Token × 100 万。</div>
+    </div>
+    <div class="col right">
+      <div class="public-title">公开案例：Rust 前端不是装上就快</div>
+      <div class="public-meta">SGLang 社区测试：Gemma4-31B FP8，4 张 H200，平均输入约 1.67 万 Token，并发 128。每组一次，非鲲鹏实测。</div>
+      <table class="public-table">
+        <thead><tr><th style="width:42%">前端</th><th>P99 首 Token 延迟</th><th>P99 进入调度器前耗时</th></tr></thead>
+        <tbody>
+          <tr><td>Python</td><td>1,492 ms</td><td>231 ms</td></tr>
+          <tr><td>Rust：1 个分词线程</td><td>1,619 ms</td><td>648 ms</td></tr>
+          <tr><td>Rust：4 个分词线程</td><td>1,291 ms</td><td>186 ms</td></tr>
+        </tbody>
+      </table>
+      <div class="reading"><b>读数：</b> 该测试中 Rust 的尾延迟可随线程配置改善，但吞吐未变。它证明应在鲲鹏上测试线程配置，不证明已经降本。</div>
+    </div>
+    <div class="foot"><div class="source">公开测试来源：SGLang #49190；客户采用与鲲鹏成本收益均待验证</div><span class="single-page">2 / 3</span><div class="pager"><button type="button" data-go="-1" aria-label="上一页">←</button><button type="button" data-go="+1" aria-label="下一页">→</button></div></div>
+  </section>
+
+  <section class="slide" id="s3">
+    <h2 class="s-title">用三组对照拆清风险：升级能否跑、接口是否一致、成本能否下降</h2>
+    <div class="col left">
+      <div class="scene"><b>试点范围：</b> 鲲鹏＋昇腾多实例在线推理；先选一个客户拟用模型、一个版本基线和一套固定流量。首期不改模型算子、不承诺替换默认前端。</div>
+      <div class="section-title">验证矩阵</div>
+      <table class="verification-table">
+        <thead><tr><th style="width:17%">验证</th><th style="width:31%">对照与控制</th><th>用例与过关条件</th></tr></thead>
+        <tbody>
+          <tr><td>路由升级</td><td>旧网关 vs 新路由器；固定服务实例和模型后端</td><td>迁移旧参数；实例未就绪、下线和恢复时，分发与失败行为符合约定；验证可回切</td></tr>
+          <tr><td>前端兼容</td><td>Python vs Rust；固定路由、模型、昇腾卡数</td><td>长输入边界、流式结束事件、工具调用结构均符合客户端契约；必需功能不缺失</td></tr>
+          <tr><td>前端性能</td><td>先做同负载 A/B，再按同一延迟与错误率约束逐级加压</td><td>记录每请求 CPU 耗时、分词与排队、P99 首 Token、达标 Token/s；重复运行，再核算整机成本</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="col right">
+      <div class="delivery-card">
+        <div class="section-title">交付与分工</div>
+        <ul class="delivery-list">
+          <li><b>鲲鹏 Rust 团队：</b> 交付上游可复现用例及修复，附 CPU 配额、分词线程和 NUMA 配置对比。</li>
+          <li><b>昇腾与交付团队：</b> 共同交付部署与回切手册、客户 PoC 报告；区分宿主开销与设备执行时间。</li>
+        </ul>
+      </div>
+      <div class="decision-card">
+        <div class="section-title">扩围决策</div>
+        <ul class="decision-list">
+          <li><b>能升级、无可复现降本：</b> 扩兼容性和升级回归，不扩大性能改造。</li>
+          <li><b>同等服务质量下成本稳定下降：</b> 固化配置与成本口径，进入下一批客户 PoC。</li>
+          <li><b>必需功能不兼容：</b> 保留 Python 前端，先补回归与修复，不推动客户切换。</li>
+        </ul>
+      </div>
+    </div>
+    <div class="foot"><div class="source">拟议试点与验收条件；性能与成本结果待鲲鹏实测</div><span class="single-page">3 / 3</span><div class="pager"><button type="button" data-go="-1" aria-label="上一页">←</button><button type="button" data-go="+1" aria-label="下一页">→</button></div></div>
+  </section>
+</div></div>
+<script>
+function fit(){var c=document.getElementById('canvas');var s=Math.min(window.innerWidth/1280,window.innerHeight/720);c.style.transform='scale('+s+')';}
+window.addEventListener('resize',fit);fit();
+var slides=document.querySelectorAll('.slide'),cur=0;
+function sync(slide){var active=slide.classList.contains('active');slide.setAttribute('aria-hidden',active?'false':'true');slide.querySelectorAll('button,[href],input,select,textarea,[tabindex]').forEach(function(el){if(active){if(el.hasAttribute('data-orig-tabindex')){var v=el.getAttribute('data-orig-tabindex');el.removeAttribute('data-orig-tabindex');if(v==='')el.removeAttribute('tabindex');else el.setAttribute('tabindex',v);}}else{if(!el.hasAttribute('data-orig-tabindex'))el.setAttribute('data-orig-tabindex',el.getAttribute('tabindex')||'');el.setAttribute('tabindex','-1');}});}
+slides.forEach(sync);
+function go(n){if(n<0)n=slides.length-1;else if(n>=slides.length)n=0;slides[cur].classList.remove('active');cur=n;slides[cur].classList.add('active');slides.forEach(sync);document.querySelectorAll('#tabs button').forEach(function(b,i){b.className=i===cur?'on':'';});}
+document.querySelectorAll('.pager button').forEach(function(b){b.addEventListener('click',function(){go(cur+parseInt(b.dataset.go,10));});});
+document.querySelectorAll('#tabs button').forEach(function(b,i){b.className=i===cur?'on':'';b.addEventListener('click',function(){go(parseInt(b.dataset.go,10));});});
+document.addEventListener('keydown',function(e){if(e.defaultPrevented||e.repeat)return;var k=e.key;if(k===' '&&e.target&&(e.target.tagName==='BUTTON'||e.target.tagName==='A'))return;if(k==='ArrowRight'||k==='ArrowDown'||k===' '||k==='PageDown'){e.preventDefault();go(cur+1);}else if(k==='ArrowLeft'||k==='ArrowUp'||k==='PageUp'){e.preventDefault();go(cur-1);}else if(k==='Home'){e.preventDefault();go(0);}else if(k==='End'){e.preventDefault();go(slides.length-1);}else if(k==='f'||k==='F'){if(!document.fullscreenElement)document.documentElement.requestFullscreen();else document.exitFullscreen();}});
+</script>
+</body>
+</html>
